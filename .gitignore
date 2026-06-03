@@ -1,0 +1,32 @@
+# Python / venv
+venv/
+.venv/
+env/
+.env/
+
+# Python bytecode / caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+*.whl
+
+# Ambientes e ferramentas locais
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Dados e sessões locais (não subir para o repositório)
+sessions/
+
+# Testes e artefatos temporários
+*.tmp
+*.log
+*.pid
+
+# Distribuições e builds
+dist/
+build/
