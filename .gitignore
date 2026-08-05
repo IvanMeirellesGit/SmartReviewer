@@ -1,3 +1,8 @@
+# Variáveis de ambiente (NUNCA commitar chaves reais)
+.env
+.env.*
+!.env.example
+
 # Python / venv
 venv/
 .venv/
@@ -21,6 +26,8 @@ Thumbs.db
 
 # Dados e sessões locais (não subir para o repositório)
 sessions/
+.roo/
+exports/
 
 # Testes e artefatos temporários
 *.tmp
@@ -30,3 +37,7 @@ sessions/
 # Distribuições e builds
 dist/
 build/
+
+# Documentos pessoais e specs locais (não publicar por enquanto)
+plano-pr.md
+openspec/

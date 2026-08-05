@@ -22,9 +22,12 @@ import io
 import json
 import uuid
 import asyncio
+import re
 from pathlib import Path
 from typing import Optional
 from datetime import datetime
+
+from dotenv import load_dotenv
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.responses import (
@@ -45,6 +48,9 @@ from api_clients import (
     PROMPT_TEMPLATE
 )
 from comparer import ReviewAuditor
+
+# Carrega variáveis de ambiente do .env (se existir)
+load_dotenv()
 
 # ──────────────────────────────────────────────
 # CONFIGURAÇÃO
@@ -121,6 +127,38 @@ def save_session(session_id: str):
             json.dump(data, f, ensure_ascii=False, indent=2, default=str)
     except Exception as e:
         pass  # Falha ao salvar não é crítica
+
+
+def resolve_api_key(provider: str, api_key: str, endpoint: str = "") -> tuple[str, str]:
+    """
+    Resolve a chave de API: prioridade para a chave do usuário (BYOK),
+    fallback para a chave do servidor via variável de ambiente.
+    
+    Returns:
+        (api_key_resolvida, endpoint_resolvido)
+    """
+    # Se o usuário forneceu chave, usa ela (prioridade BYOK)
+    if api_key and api_key.strip():
+        return api_key.strip(), endpoint
+    
+    # Fallback: busca chave do servidor no ambiente
+    provider_lower = provider.lower().strip()
+    env_key = None
+    
+    if provider_lower == 'openai':
+        env_key = os.environ.get('OPENAI_API_KEY', '')
+    elif provider_lower == 'openrouter':
+        env_key = os.environ.get('OPENROUTER_API_KEY', '')
+    elif provider_lower == 'anthropic':
+        env_key = os.environ.get('ANTHROPIC_API_KEY', '')
+    elif provider_lower == 'custom':
+        env_key = os.environ.get('CUSTOM_API_KEY', '')
+        # Se tem endpoint custom no ambiente, usa também
+        if not endpoint:
+            endpoint = os.environ.get('CUSTOM_ENDPOINT', '')
+    # ollama e opencode não precisam de chave
+    
+    return env_key or '', endpoint
 
 
 # ──────────────────────────────────────────────
@@ -375,6 +413,9 @@ async def run_screening(data: dict):
     prompt_template = data.get('prompt_template', 'completo')
     language = data.get('language', 'pt-br')
     
+    # Resolve chave: prioridade BYOK, fallback para variável de ambiente
+    api_key, endpoint = resolve_api_key(provider, api_key, endpoint)
+    
     # Cria cliente LLM
     client = LLMFactory.create_client(provider, api_key, endpoint)
     
@@ -455,6 +496,9 @@ async def run_screening_stream(data: dict):
     max_tokens = int(data.get('max_tokens', 512))
     prompt_template = data.get('prompt_template', 'completo')
     language = data.get('language', 'pt-br')
+    
+    # Resolve chave: prioridade BYOK, fallback para variável de ambiente
+    api_key, endpoint = resolve_api_key(provider, api_key, endpoint)
     
     client = LLMFactory.create_client(provider, api_key, endpoint)
     total = len(processor.df)
@@ -618,6 +662,117 @@ async def batch_citations(data: dict):
     }
 
 
+@app.post("/api/citations-stream")
+async def citations_stream(data: dict):
+    """
+    Versão streaming da busca de citações (SSE).
+    Retorna progresso conforme os DOIs são processados.
+    """
+    from api_clients import fetch_crossref_citations, _citation_cache
+    
+    session_id = data.get('session_id', '')
+    if session_id not in sessoes:
+        raise HTTPException(404, "Sessão não encontrada.")
+    
+    session_data = sessoes[session_id]
+    processor = session_data['processor']
+    
+    # Lock por sessao para evitar race conditions em escritas concorrentes
+    if 'lock' not in session_data:
+        session_data['lock'] = asyncio.Lock()
+    session_lock = session_data['lock']
+    
+    email = data.get('email', 'pesquisador@exemplo.com')
+    
+    dois = processor.df['DOI'].tolist()
+    dois_validos = [d for d in dois if d and d != 'N/A' and len(str(d)) > 5]
+    
+    if not dois_validos:
+        raise HTTPException(400, "Nenhum DOI válido encontrado.")
+    
+    async def event_generator():
+        total = len(dois_validos)
+        yield f"data: {json.dumps({'type': 'start', 'total_dois': total})}\n\n"
+        
+        semaphore = asyncio.Semaphore(5)
+        processed = 0
+        found_count = 0
+        without_count = 0
+        total_citations = 0
+        
+        async def process_one(doi):
+            doi_norm = str(doi).strip()
+            try:
+                if doi_norm in _citation_cache:
+                    cits = _citation_cache[doi_norm]
+                else:
+                    async with semaphore:
+                        cits = await fetch_crossref_citations(doi_norm, email)
+                        _citation_cache[doi_norm] = cits
+                
+                # Atualiza DataFrame com lock para evitar race conditions
+                async with session_lock:
+                    mask = processor.df['DOI'] == doi_norm
+                    if mask.any():
+                        idx = mask.idxmax()
+                        processor.df.at[idx, 'Citacoes'] = cits
+                        if idx < len(processor.records):
+                            processor.records[idx]['Citacoes'] = cits
+            except Exception:
+                # Loga silenciosamente e retorna fallback, nao quebra o stream
+                cits = 0
+            
+            return doi_norm, cits
+        
+        tasks = [asyncio.create_task(process_one(d)) for d in dois_validos]
+        
+        try:
+            for task in asyncio.as_completed(tasks):
+                doi_norm, cits = await task
+                processed += 1
+                total_citations += cits
+                if cits > 0:
+                    found_count += 1
+                else:
+                    without_count += 1
+                
+                progress_data = {
+                    'type': 'progress',
+                    'current': processed,
+                    'total': total,
+                    'doi': doi_norm,
+                    'citations': cits,
+                    'found_count': found_count,
+                    'without_count': without_count,
+                }
+                yield f"data: {json.dumps(progress_data)}\n\n"
+        except asyncio.CancelledError:
+            # Cliente desconectou — cancela tasks pendentes
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        
+        complete_data = {
+            'type': 'complete',
+            'total_dois': total,
+            'total_citations': total_citations,
+            'with_citations': found_count,
+            'without_citations': without_count,
+        }
+        yield f"data: {json.dumps(complete_data)}\n\n"
+    
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        }
+    )
+
+
 @app.post("/api/semantic")
 async def semantic_enrichment(data: dict):
     """
@@ -735,6 +890,9 @@ async def test_llm(data: dict):
     api_key = data.get('api_key', '')
     endpoint = data.get('endpoint', '')
     
+    # Resolve chave: prioridade BYOK, fallback para variável de ambiente
+    api_key, endpoint = resolve_api_key(provider, api_key, endpoint)
+    
     client = LLMFactory.create_client(provider, api_key, endpoint)
     
     try:
@@ -793,6 +951,9 @@ async def generate_keywords(data: dict):
     api_key = data.get('api_key', '')
     endpoint = data.get('endpoint', '')
     language = data.get('language', 'pt-br')
+
+    # Resolve chave: prioridade BYOK, fallback para variável de ambiente
+    api_key, endpoint = resolve_api_key(provider, api_key, endpoint)
 
     if language == 'pt-br':
         prompt = f"""Com base na seguinte questão de pesquisa, gere palavras-chave para cada categoria PICO.
@@ -864,6 +1025,9 @@ async def translate_text(data: dict):
 
     if not text or len(text) < 10:
         raise HTTPException(400, "Texto muito curto para traduzir")
+
+    # Resolve chave: prioridade BYOK, fallback para variável de ambiente
+    api_key, endpoint = resolve_api_key(provider, api_key, endpoint)
 
     prompt = f"""Traduza o texto acadêmico abaixo para {target}.
 Preserve o tom técnico e acadêmico. Mantenha terminologias e siglas sem tradução quando apropriado.

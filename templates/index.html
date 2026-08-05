@@ -54,6 +54,18 @@
                 
                 <div id="file-info" class="mt-6 hidden"></div>
                 
+                <div id="import-dashboard" class="hidden space-y-3">
+                    <div id="import-log" class="bg-white border rounded-lg p-3 text-sm space-y-1"></div>
+                    <div id="citations-progress" class="hidden bg-blue-50 border border-blue-200 rounded-lg p-3">
+                        <div class="font-bold text-blue-800 text-sm mb-2">🔗 Buscando citações (Crossref)</div>
+                        <progress id="citations-bar" value="0" max="100" class="w-full h-3 rounded"></progress>
+                        <div class="flex justify-between text-xs text-blue-600 mt-1">
+                            <span id="citations-counter">0 / 0</span>
+                            <span id="citations-found">0 citações</span>
+                        </div>
+                    </div>
+                </div>
+                
                 <div class="mt-4 flex gap-3">
                     <button id="fetch-citations-btn" class="hidden px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-sm transition-colors">
                         🔍 Buscar Citações (Crossref)
@@ -87,6 +99,7 @@
                                         <option value="openai">🤖 OpenAI (GPT-4, GPT-3.5)</option>
                                         <option value="openrouter">🌐 OpenRouter (Multi-modelo)</option>
                                         <option value="anthropic">🧠 Anthropic (Claude)</option>
+                                        <option value="opencode">⚡ OpenCode (Go / Zen)</option>
                                         <option value="custom">⚙️ Custom (OpenAI-compatível)</option>
                                     </select>
                                 </div>
@@ -112,7 +125,9 @@
                                 <option value="gpt-4">🤖 gpt-4</option>
                                 <option value="gpt-3.5-turbo">🤖 gpt-3.5-turbo</option>
                                 <option value="claude-sonnet-4">🧠 claude-sonnet-4</option>
-                                <option value="__manual__">✏️ Digitar manualmente...</option>
+                                <option value="opencode/deepseek-v4-pro">⚡ Go (deepseek-v4-pro)</option>
+                                        <option value="opencode/deepseek-v4-flash-free">⚡ Zen (deepseek-v4-flash-free)</option>
+                                        <option value="__manual__">✏️ Digitar manualmente...</option>
                             </select>
                                         <input type="text" id="ai-model-manual" class="hidden flex-1 border rounded-lg p-2.5 text-sm" placeholder="Digite o nome do modelo">
                             <button id="detect-models-btn" class="px-3 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm border" onclick="detectModels()" title="Detectar modelos locais">🔍</button>
@@ -150,8 +165,10 @@
                         </div>
                         
                         <div class="bg-blue-50 border border-blue-200 rounded-xl p-4 text-sm text-blue-800">
-                            <strong>💡 Dica:</strong> Para usar modelos locais, certifique-se de que o Ollama está rodando com <code class="bg-blue-100 px-1 rounded">OLLAMA_ORIGINS='*' ollama serve</code>.
-                            Recomendamos: <strong>qwen3.5</strong>, <strong>llama3</strong>, <strong>mistral</strong> ou <strong>gemma3</strong>
+                            <strong>💡 Dica:</strong><br>
+                            • <strong>⚡ OpenCode:</strong> zero configuração! Usa o CLI local com modelos Go/Zen<br>
+                            • <strong>🦙 Ollama:</strong> rode <code class="bg-blue-100 px-1 rounded">ollama serve</code> e puxe um modelo<br>
+                            • <strong>🤖 OpenAI/OpenRouter:</strong> configure endpoint e API key
                         </div>
                     </div>
                 </div>
@@ -176,17 +193,25 @@
                         </div>
                         
                         <div class="grid grid-cols-2 gap-4">
+                            <!-- INCLUSÃO DINÂMICA -->
                             <div class="bg-white rounded-xl border border-green-200 p-4">
-                                <h4 class="text-sm font-bold text-green-700 mb-3 flex items-center gap-2">✅ Inclusão</h4>
-                                <input type="text" id="inc-1" class="w-full border border-green-200 p-2.5 text-sm rounded-lg mb-2" placeholder="Critério de inclusão 1">
-                                <input type="text" id="inc-2" class="w-full border border-green-200 p-2.5 text-sm rounded-lg mb-2" placeholder="Critério de inclusão 2">
-                                <input type="text" id="inc-3" class="w-full border border-green-200 p-2.5 text-sm rounded-lg" placeholder="Critério de inclusão 3">
+                                <div class="flex items-center justify-between mb-3">
+                                    <h4 class="text-sm font-bold text-green-700 flex items-center gap-2">✅ Inclusão</h4>
+                                    <button type="button" onclick="addCriteria('inclusion')" class="w-7 h-7 rounded-full bg-green-600 hover:bg-green-700 text-white text-lg font-bold flex items-center justify-center leading-none transition-colors" title="Adicionar critério">+</button>
+                                </div>
+                                <div id="inclusion-list" class="space-y-2 max-h-72 overflow-y-auto">
+                                    <!-- Preenchido dinamicamente pelo JS -->
+                                </div>
                             </div>
+                            <!-- EXCLUSÃO DINÂMICA -->
                             <div class="bg-white rounded-xl border border-red-200 p-4">
-                                <h4 class="text-sm font-bold text-red-700 mb-3 flex items-center gap-2">❌ Exclusão</h4>
-                                <input type="text" id="exc-1" class="w-full border border-red-200 p-2.5 text-sm rounded-lg mb-2" placeholder="Critério de exclusão 1">
-                                <input type="text" id="exc-2" class="w-full border border-red-200 p-2.5 text-sm rounded-lg mb-2" placeholder="Critério de exclusão 2">
-                                <input type="text" id="exc-3" class="w-full border border-red-200 p-2.5 text-sm rounded-lg" placeholder="Critério de exclusão 3">
+                                <div class="flex items-center justify-between mb-3">
+                                    <h4 class="text-sm font-bold text-red-700 flex items-center gap-2">❌ Exclusão</h4>
+                                    <button type="button" onclick="addCriteria('exclusion')" class="w-7 h-7 rounded-full bg-red-600 hover:bg-red-700 text-white text-lg font-bold flex items-center justify-center leading-none transition-colors" title="Adicionar critério">+</button>
+                                </div>
+                                <div id="exclusion-list" class="space-y-2 max-h-72 overflow-y-auto">
+                                    <!-- Preenchido dinamicamente pelo JS -->
+                                </div>
                             </div>
                         </div>
                         
@@ -282,52 +307,10 @@
                 </div>
             </section>
 
-            <!-- STEP 4: RANKING -->
+            <!-- STEP 4: AI SCREENING -->
             <section id="step-4" class="step-content hidden">
                 <div class="flex items-center gap-3 mb-6">
                     <div class="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold">4</div>
-                    <div>
-                        <h2 class="text-2xl font-bold text-gray-800">Ranking de Artigos</h2>
-                        <p class="text-sm text-gray-500">Artigos ranqueados por relevância usando seus critérios PICOS</p>
-                    </div>
-                </div>
-                
-                <div class="bg-white rounded-xl border border-gray-200 overflow-hidden mb-5">
-                    <div class="overflow-x-auto">
-                        <table class="min-w-full divide-y divide-gray-200">
-                            <thead class="bg-gray-50 text-xs uppercase font-bold text-gray-500">
-                                <tr>
-                                    <th class="px-3 py-3 text-center w-12">#</th>
-                                    <th class="px-3 py-3 text-left">Título</th>
-                                    <th class="px-3 py-3 text-center w-16">📊 Cit</th>
-                                    <th class="px-3 py-3 text-center w-20">Score</th>
-                                    <th class="px-3 py-3 text-center w-24">IA</th>
-                                    <th class="px-3 py-3 text-left w-32">Termos</th>
-                                </tr>
-                            </thead>
-                            <tbody id="ranking-table-body" class="divide-y divide-gray-200">
-                                <tr><td colspan="6" class="text-center text-gray-400 py-12">Clique em "Calcular Ranking" no Passo 2</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-                
-                <div id="ranking-export-area" class="hidden flex flex-wrap gap-3">
-                    <button data-export="csv" class="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm flex items-center gap-2 shadow">📊 CSV</button>
-                    <button data-export="bibtex" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm flex items-center gap-2 shadow">📖 BibTeX</button>
-                    <button data-export="ris" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-sm flex items-center gap-2 shadow">📄 RIS</button>
-                    <button data-export="excel" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm flex items-center gap-2 shadow">📗 Excel</button>
-                    <button data-export="json" class="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-lg text-sm flex items-center gap-2 shadow">📋 JSON</button>
-                </div>
-                <button id="step4-next" class="hidden mt-4 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm transition-colors" onclick="goToStep(5)">
-                    Triagem por IA →
-                </button>
-            </section>
-
-            <!-- STEP 5: AI SCREENING -->
-            <section id="step-5" class="step-content hidden">
-                <div class="flex items-center gap-3 mb-6">
-                    <div class="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold">5</div>
                     <div>
                         <h2 class="text-2xl font-bold text-gray-800">Triagem por IA</h2>
                         <p class="text-sm text-gray-500">Classificação automática dos artigos: INCLUIR, EXCLUIR ou REVISAR</p>
@@ -374,8 +357,50 @@
                         </table>
                     </div>
                 </div>
-                <button id="step5-next" class="hidden mt-4 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm transition-colors" onclick="goToStep(6)">
+                <button id="step4-next" class="hidden mt-4 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm transition-colors" onclick="goToStep(5)">
                     PRISMA & Exportação →
+                </button>
+            </section>
+
+            <!-- STEP 5: RANKING -->
+            <section id="step-5" class="step-content hidden">
+                <div class="flex items-center gap-3 mb-6">
+                    <div class="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold">5</div>
+                    <div>
+                        <h2 class="text-2xl font-bold text-gray-800">Ranking de Artigos</h2>
+                        <p class="text-sm text-gray-500">Artigos ranqueados por relevância usando seus critérios PICOS</p>
+                    </div>
+                </div>
+                
+                <div class="bg-white rounded-xl border border-gray-200 overflow-hidden mb-5">
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-gray-200">
+                            <thead class="bg-gray-50 text-xs uppercase font-bold text-gray-500">
+                                <tr>
+                                    <th class="px-3 py-3 text-center w-12">#</th>
+                                    <th class="px-3 py-3 text-left">Título</th>
+                                    <th class="px-3 py-3 text-center w-16">📊 Cit</th>
+                                    <th class="px-3 py-3 text-center w-20">Score</th>
+                                    <th class="px-3 py-3 text-center w-24">IA</th>
+                                    <th class="px-3 py-3 text-left w-32">Termos</th>
+                                </tr>
+                            </thead>
+                            <tbody id="ranking-table-body" class="divide-y divide-gray-200">
+                                <tr><td colspan="6" class="text-center text-gray-400 py-12">Clique em "Calcular Ranking" no Passo 2</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                
+                <div id="ranking-export-area" class="hidden flex flex-wrap gap-3">
+                    <button data-export="csv" class="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm flex items-center gap-2 shadow">📊 CSV</button>
+                    <button data-export="bibtex" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm flex items-center gap-2 shadow">📖 BibTeX</button>
+                    <button data-export="ris" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-sm flex items-center gap-2 shadow">📄 RIS</button>
+                    <button data-export="excel" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm flex items-center gap-2 shadow">📗 Excel</button>
+                    <button data-export="json" class="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-lg text-sm flex items-center gap-2 shadow">📋 JSON</button>
+                </div>
+                <button id="step5-next" class="hidden mt-4 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm transition-colors" onclick="goToStep(6)">
+                    Triagem por IA →
                 </button>
             </section>
 

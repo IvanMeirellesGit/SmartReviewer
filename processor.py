@@ -548,7 +548,7 @@ class LiteratureProcessor:
     def parse_content(self, content: str, filename: str = "unknown") -> list[dict]:
         """Parseia conteúdo de acordo com o formato detectado."""
         fmt = self.identify_format(filename, content)
-        self.parsing_log.append(f"Arquivo '{filename}' detectado como: {fmt}")
+        self.parsing_log.append(f"📄 Arquivo '{filename}' detectado como: {fmt}")
         
         records = []
         if fmt == 'ris':
@@ -675,31 +675,42 @@ class LiteratureProcessor:
         # Passo 2: Deduplicação fuzzy por título (entre registros sem DOI)
         if len(df) > 1:
             to_drop = set()
-            records_list = df.to_dict(orient='records')
-            for i in range(len(records_list)):
-                if i in to_drop:
+            df_indices = df.index.tolist()  # índices REAIS do DataFrame
+            n = len(df_indices)
+
+            for pos_i in range(n):
+                idx_i = df_indices[pos_i]
+                if idx_i in to_drop:
                     continue
-                t1 = str(records_list[i].get('title', ''))
-                for j in range(i + 1, len(records_list)):
-                    if j in to_drop:
+                t1 = str(df.loc[idx_i, 'title']) if 'title' in df.columns else ''
+                if not t1 or t1 == 'nan':
+                    continue
+
+                for pos_j in range(pos_i + 1, n):
+                    idx_j = df_indices[pos_j]
+                    if idx_j in to_drop:
                         continue
-                    t2 = str(records_list[j].get('title', ''))
+                    t2 = str(df.loc[idx_j, 'title']) if 'title' in df.columns else ''
+                    if not t2 or t2 == 'nan':
+                        continue
+
                     if similaridade_titulo(t1, t2) > 0.85:
-                        # Keep the one with higher info score
-                        s1 = len(str(records_list[i].get('abstract', ''))) + 10 * int(records_list[i].get('Citacoes', 0))
-                        s2 = len(str(records_list[j].get('abstract', ''))) + 10 * int(records_list[j].get('Citacoes', 0))
+                        s1 = len(str(df.loc[idx_i, 'abstract'] if 'abstract' in df.columns else '')) + \
+                             10 * int(df.loc[idx_i, 'Citacoes'] if 'Citacoes' in df.columns else 0)
+                        s2 = len(str(df.loc[idx_j, 'abstract'] if 'abstract' in df.columns else '')) + \
+                             10 * int(df.loc[idx_j, 'Citacoes'] if 'Citacoes' in df.columns else 0)
                         if s2 > s1:
-                            to_drop.add(i)
+                            to_drop.add(idx_i)  # índice REAL do DataFrame
                             break
                         else:
-                            to_drop.add(j)
-            
+                            to_drop.add(idx_j)  # índice REAL do DataFrame
+
             if to_drop:
                 df = df.drop(list(to_drop))
         
         n_dedup = n_before - len(df)
         if n_dedup > 0:
-            self.parsing_log.append(f"  → {n_dedup} duplicatas removidas (DOI + título fuzzy)")
+            self.parsing_log.append(f"🧹 {n_dedup} duplicatas removidas (DOI + título fuzzy)")
         
         return df
 

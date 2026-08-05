@@ -1,0 +1,54 @@
+TY  - JOUR
+TI  - Edge Computing Security for Autonomous Vehicles: A Machine Learning Approach
+AU  - Silva, Joao
+AU  - Santos, Maria
+PY  - 2024
+AB  - This paper presents a machine learning approach for edge computing security in autonomous vehicles. We implement an intrusion detection system using deep learning on CAN bus data with HIL testing.
+DO  - 10.1234/edge.2024.001
+T2  - IEEE Trans. Vehicular Technology
+VL  - 73
+IS  - 2
+SP  - 100
+EP  - 115
+ER  - 
+
+TY  - JOUR
+TI  - Cloud-Based Security Framework for Internet of Things
+AU  - Chen, Wei
+PY  - 2023
+AB  - A comprehensive security framework for cloud-based IoT systems. Proposes encryption and authentication for smart home devices.
+DO  - 10.1234/iot.2023.002
+T2  - IEEE IoT Journal
+VL  - 10
+IS  - 5
+ER  - 
+
+TY  - CONF
+TI  - Real-Time Anomaly Detection in Automotive Networks Using HIL Testing
+AU  - Oliveira, Pedro
+AU  - Costa, Ana
+PY  - 2025
+AB  - We present a hardware-in-the-loop testbed for real-time anomaly detection in automotive CAN networks. Edge-based solution achieves 99.2% detection rate with sub-millisecond latency.
+DO  - 10.1234/auto.2025.003
+T2  - SAE World Congress
+ER  - 
+
+TY  - JOUR
+TI  - A Survey of Avionics Communication Protocols
+AU  - Johnson, Robert
+PY  - 2022
+AB  - Comprehensive survey of communication protocols used in avionics systems including ARINC 429, MIL-STD-1553, and AFDX. Focus on aircraft systems.
+DO  - 10.1234/avio.2022.004
+T2  - IEEE Aerospace
+ER  - 
+
+TY  - JOUR
+TI  - Federated Learning for Edge-Based Intrusion Detection in CAN Bus Networks
+AU  - Tanaka, Yuki
+AU  - Lee, Sang
+PY  - 2025
+AB  - Federated learning approach for distributed intrusion detection on automotive CAN bus networks. The system processes data at the edge to reduce latency and preserve privacy.
+DO  - 10.1234/fed.2025.005
+T2  - IEEE Access
+VL  - 13
+ER  -

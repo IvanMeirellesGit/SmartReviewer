@@ -109,6 +109,73 @@ async function apiCall(endpoint, body = {}) {
     return await response.json();
 }
 
+// ──────────────────────────────────────────────
+// CRITÉRIOS DINÂMICOS (INCLUSÃO / EXCLUSÃO)
+// ──────────────────────────────────────────────
+
+function addCriteria(type) {
+    const listId = type === 'inclusion' ? 'inclusion-list' : 'exclusion-list';
+    const list = $(listId);
+    if (!list) return;
+    
+    const count = list.children.length + 1;
+    const colorClass = type === 'inclusion' ? 'green' : 'red';
+    const placeholder = type === 'inclusion' ? 'Critério de inclusão' : 'Critério de exclusão';
+    
+    const div = document.createElement('div');
+    div.className = 'flex gap-2 items-start';
+    div.innerHTML = `
+        <input type="text" 
+               class="criteria-${type} flex-1 border border-${colorClass}-200 p-2.5 text-sm rounded-lg focus:ring-2 focus:ring-${colorClass}-500 focus:border-transparent" 
+               placeholder="${placeholder} ${count}">
+        <button type="button" 
+                onclick="removeCriteria(this)" 
+                class="w-7 h-7 rounded-full bg-gray-300 hover:bg-gray-400 text-white text-sm font-bold flex items-center justify-center flex-shrink-0 transition-colors mt-0.5" 
+                title="Remover">×</button>
+    `;
+    list.appendChild(div);
+    
+    // Foca no novo campo
+    const input = div.querySelector('input');
+    if (input) setTimeout(() => input.focus(), 50);
+}
+
+function removeCriteria(btn) {
+    const list = btn.closest('[id$="-list"]');
+    btn.parentElement.remove();
+    // Se ficar vazio, adiciona um campo
+    if (list && list.children.length === 0) {
+        const type = list.id === 'inclusion-list' ? 'inclusion' : 'exclusion';
+        addCriteria(type);
+    }
+}
+
+function initCriteriaLists() {
+    // Inicializa com campos vazios ou carregados do STATE
+    ['inclusion', 'exclusion'].forEach(type => {
+        const listId = type + '-list';
+        const list = $(listId);
+        if (!list) return;
+        list.innerHTML = '';
+        
+        const saved = type === 'inclusion' 
+            ? STATE.config.criteriosInclusao 
+            : STATE.config.criteriosExclusao;
+        
+        if (saved && saved.length > 0) {
+            saved.forEach(val => {
+                addCriteria(type);
+                const inputs = list.querySelectorAll('input');
+                const lastInput = inputs[inputs.length - 1];
+                if (lastInput) lastInput.value = val;
+            });
+        } else {
+            // Pelo menos 1 campo vazio
+            addCriteria(type);
+        }
+    });
+}
+
 
 // ──────────────────────────────────────────────
 // NAVEGAÇÃO ENTRE PASSOS
@@ -120,8 +187,8 @@ function initStepNav() {
         { id: 1, label: '📂 Importar' },
         { id: 2, label: '📋 Critérios' },
         { id: 3, label: '⚙️ IA' },
-        { id: 4, label: '📊 Ranking' },
-        { id: 5, label: '🔍 Triagem' },
+        { id: 4, label: '🔍 Triagem' },
+        { id: 5, label: '📊 Ranking' },
         { id: 6, label: '📑 PRISMA' },
     ];
     
@@ -197,8 +264,8 @@ function goToStep(step) {
     // Callbacks específicos por passo
     if (step === 2) loadPicoDefaults();
     if (step === 3) setupAIForm();
-    if (step === 4) refreshRanking();
-    if (step === 5) updateScreeningView();
+    if (step === 4) updateScreeningView();
+    if (step === 5) refreshRanking();
     if (step === 6) renderPRISMA();
     
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -243,6 +310,116 @@ async function handleFileUpload(e) {
     if (files.length) await handleFiles(files);
 }
 
+function renderImportDashboard(parsingLog, stats) {
+    const dashboard = $('import-dashboard');
+    if (!dashboard) return;
+    
+    // Limpa conteúdo anterior, preservando o container de progresso de citações
+    const progressDiv = $('citations-progress');
+    dashboard.innerHTML = '';
+    if (progressDiv) dashboard.appendChild(progressDiv);
+    
+    // Painel principal
+    const panel = document.createElement('div');
+    panel.className = 'bg-white border rounded-xl p-4 space-y-3 shadow-sm';
+    
+    // Parse do log
+    const files = [];
+    let currentFile = null;
+    let duplicates = 0;
+    let rawTotal = 0;
+    
+    (parsingLog || []).forEach(line => {
+        const fileMatch = line.match(/Arquivo ['"]([^'"]+)['"] detectado como:\s*(\w+)/i);
+        if (fileMatch) {
+            currentFile = { name: fileMatch[1], format: fileMatch[2], count: 0 };
+            files.push(currentFile);
+            return;
+        }
+        
+        const recordsMatch = line.match(/→\s*(\d+)\s+registros?\s+extraídos?/i);
+        if (recordsMatch && currentFile) {
+            const count = parseInt(recordsMatch[1], 10);
+            currentFile.count = count;
+            rawTotal += count;
+            return;
+        }
+        
+        const dupMatch = line.match(/(?:🧹\s*)?(\d+)\s+duplicatas?\s+removidas?/i);
+        if (dupMatch) {
+            duplicates = parseInt(dupMatch[1], 10);
+        }
+    });
+    
+    const uniqueTotal = Math.max(0, rawTotal - duplicates);
+    
+    // Cabeçalho
+    const header = document.createElement('div');
+    header.className = 'font-bold text-gray-800 flex items-center gap-2';
+    header.innerHTML = '<span>📊</span> Painel de Importação';
+    panel.appendChild(header);
+    
+    // Lista de arquivos
+    const logContainer = document.createElement('div');
+    logContainer.className = 'space-y-1';
+    logContainer.id = 'import-log';
+    
+    files.forEach(file => {
+        const row = document.createElement('div');
+        row.className = 'flex justify-between text-sm text-gray-700 bg-gray-50 rounded px-3 py-1.5';
+        row.innerHTML = `
+            <span>📄 ${escapeHtml(file.name)} <span class="text-gray-400">(${escapeHtml(file.format)})</span></span>
+            <span class="font-mono font-medium">${file.count} registros</span>
+        `;
+        logContainer.appendChild(row);
+    });
+    
+    if (files.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'text-sm text-gray-500 italic';
+        empty.textContent = 'Nenhum detalhe de parsing disponível.';
+        logContainer.appendChild(empty);
+    }
+    
+    panel.appendChild(logContainer);
+    
+    // Resumo
+    const summary = document.createElement('div');
+    summary.className = 'border-t pt-2 space-y-1';
+    summary.innerHTML = `
+        <div class="flex justify-between text-sm">
+            <span class="text-gray-500">Total bruto:</span>
+            <span class="font-mono font-medium">${rawTotal} artigos</span>
+        </div>
+        <div class="flex justify-between text-sm text-amber-600">
+            <span>🧹 Duplicatas removidas:</span>
+            <span class="font-mono font-medium">${duplicates}</span>
+        </div>
+        <div class="flex justify-between text-sm font-bold text-green-700">
+            <span>✅ Total único:</span>
+            <span class="font-mono">${uniqueTotal} artigos</span>
+        </div>
+    `;
+    panel.appendChild(summary);
+    
+    // Stats extras
+    const statsRow = document.createElement('div');
+    statsRow.className = 'border-t pt-2 flex gap-4 text-xs text-gray-500';
+    statsRow.innerHTML = `
+        <span>📊 ${stats?.com_abstract || 0} com resumo</span>
+        <span>🔗 ${stats?.com_doi || 0} com DOI</span>
+    `;
+    panel.appendChild(statsRow);
+    
+    // Insere o painel antes do progresso de citacoes
+    if (progressDiv) {
+        dashboard.insertBefore(panel, progressDiv);
+    } else {
+        dashboard.appendChild(panel);
+    }
+    dashboard.classList.remove('hidden');
+}
+
 async function handleFiles(files) {
     const btn = $('upload-btn');
     loading(btn, true);
@@ -266,27 +443,14 @@ async function handleFiles(files) {
         if (data.session_id) STATE.sessionId = data.session_id;
         
         // Show results
-        const fileInfo = $('file-info');
-        if (fileInfo) {
-            fileInfo.classList.remove('hidden');
-            fileInfo.innerHTML = `
-                <div class="bg-green-50 border border-green-200 rounded-lg p-4">
-                    <div class="font-bold text-green-800">✅ ${data.total_records} artigos carregados</div>
-                    ${data.parsing_log ? data.parsing_log.map(l => `<div class="text-xs text-gray-600 mt-1">${l}</div>`).join('') : ''}
-                    <div class="mt-2 text-sm text-gray-600">
-                        ${data.stats?.com_abstract || 0} com resumo · 
-                        ${data.stats?.com_doi || 0} com DOI · 
-                        Média ${(data.stats?.media_citacoes || 0).toFixed(1)} citações
-                    </div>
-                </div>
-            `;
-        }
-        
-        toast(`${data.total_records} artigos importados com sucesso!`);
+        renderImportDashboard(data.parsing_log, data.stats);
         
         // Habilita botões
         $('fetch-citations-btn')?.classList.remove('hidden');
         $('step1-next')?.classList.remove('hidden');
+        
+        // Busca citações automaticamente em background
+        fetchCitations(true);
         
         STATE.articles = data.preview || [];
         
@@ -297,16 +461,129 @@ async function handleFiles(files) {
     }
 }
 
-async function fetchCitations() {
+// AbortController global para cancelar streams anteriores
+let _citationsAbortController = null;
+
+async function fetchCitations(silent = false) {
     const btn = $('fetch-citations-btn');
-    loading(btn, true);
+    if (!silent) loading(btn, true);
+    
+    // Cancela stream anterior se existir
+    if (_citationsAbortController) {
+        _citationsAbortController.abort();
+    }
+    _citationsAbortController = new AbortController();
+    
+    const progressDiv = $('citations-progress');
+    if (progressDiv) progressDiv.classList.remove('hidden');
+    
+    let totalCitations = 0;
+    let foundArticles = 0;
+    let totalArticles = 0;
+    
     try {
-        const data = await apiCall('/api/citations', { email: 'pesquisador@exemplo.com' });
-        toast(`${data.dois_atualizados} DOIs atualizados com citações do Crossref`);
+        const response = await fetch('/api/citations-stream', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                session_id: STATE.sessionId,
+                email: 'pesquisador@exemplo.com'
+            }),
+            signal: _citationsAbortController.signal
+        });
+        
+        if (!response.ok) {
+            const errText = await response.text();
+            let errMsg = `Erro ${response.status}`;
+            try {
+                const errJson = JSON.parse(errText);
+                errMsg = errJson.detail || errMsg;
+            } catch (_) {}
+            throw new Error(errMsg);
+        }
+        
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            // Ultima linha pode estar incompleta (chunk boundary)
+            buffer = lines.pop() || '';
+            
+            for (const line of lines) {
+                if (!line.startsWith('data: ')) continue;
+                
+                try {
+                    const data = JSON.parse(line.substring(6));
+                    
+                    if (data.type === 'start') {
+                        totalArticles = data.total_dois || 0;
+                        if (progressDiv) progressDiv.classList.remove('hidden');
+                    } else if (data.type === 'progress') {
+                        totalArticles = data.total || totalArticles;
+                        totalCitations += (data.citations || 0);
+                        foundArticles = data.found_count || foundArticles;
+                        
+                        const pct = totalArticles > 0 ? (data.current / totalArticles * 100).toFixed(0) : 0;
+                        const bar = $('citations-bar');
+                        if (bar) bar.value = pct;
+                        
+                        const counter = $('citations-counter');
+                        if (counter) counter.textContent = `${data.current} / ${totalArticles}`;
+                        
+                        const found = $('citations-found');
+                        if (found) found.textContent = `${foundArticles} artigos · ${totalCitations} citações`;
+                    } else if (data.type === 'complete') {
+                        totalCitations = data.total_citations || totalCitations;
+                        foundArticles = data.with_citations || foundArticles;
+                        totalArticles = data.total_dois || totalArticles;
+                        
+                        const bar = $('citations-bar');
+                        if (bar) bar.value = 100;
+                        
+                        const counter = $('citations-counter');
+                        if (counter) counter.textContent = `${totalArticles} / ${totalArticles}`;
+                        
+                        const found = $('citations-found');
+                        if (found) found.textContent = `${foundArticles} artigos · ${totalCitations} citações`;
+                        
+                        if (btn) {
+                            btn.innerHTML = `✅ Citações carregadas (${totalCitations})`;
+                            btn.classList.remove('bg-amber-500', 'hover:bg-amber-600');
+                            btn.classList.add('bg-green-600', 'hover:bg-green-700');
+                        }
+                        
+                        if (!silent) {
+                            toast(`📊 ${totalCitations} citações encontradas em ${foundArticles}/${totalArticles} artigos`);
+                        }
+                    }
+                } catch (e) {
+                    // Ignora linhas de dados malformadas
+                }
+            }
+        }
     } catch (err) {
-        toast(err.message, 'error');
+        if (err.name !== 'AbortError') {
+            if (!silent) {
+                toast(err.message, 'error');
+            } else {
+                console.warn('Busca de citacoes em background falhou:', err.message);
+                // Atualiza botao para estado de erro mesmo em modo silent
+                if (btn) {
+                    btn.innerHTML = '⚠️ Buscar citações (falhou)';
+                    btn.classList.remove('bg-amber-500', 'hover:bg-amber-600');
+                    btn.classList.add('bg-red-500', 'hover:bg-red-600');
+                }
+            }
+        }
     } finally {
-        loading(btn, false);
+        _citationsAbortController = null;
+        if (!silent) loading(btn, false);
     }
 }
 
@@ -319,19 +596,8 @@ function loadPicoDefaults() {
     // Carrega valores salvos se existirem
     $('pico-question').value = STATE.config.question || '';
     
-    // Inclusion criteria
-    const incFields = ['inc-1', 'inc-2', 'inc-3'];
-    incFields.forEach((id, i) => {
-        const el = $(id);
-        if (el) el.value = STATE.config.criteriosInclusao[i] || el.value || '';
-    });
-    
-    // Exclusion criteria
-    const excFields = ['exc-1', 'exc-2', 'exc-3'];
-    excFields.forEach((id, i) => {
-        const el = $(id);
-        if (el) el.value = STATE.config.criteriosExclusao[i] || el.value || '';
-    });
+    // Inicializa listas dinâmicas de critérios
+    initCriteriaLists();
     
     // PICO fields
     ['input-pop', 'input-int', 'input-out', 'input-comp', 'input-exc'].forEach(id => {
@@ -383,19 +649,19 @@ function savePicoConfig() {
     // Question
     STATE.config.question = $('pico-question')?.value || '';
     
-    // Inclusion
+    // Inclusion (dinâmico)
     STATE.config.criteriosInclusao = [];
-    for (let i = 1; i <= 3; i++) {
-        const v = $(`inc-${i}`)?.value?.trim();
+    document.querySelectorAll('#inclusion-list input.criteria-inclusion').forEach(el => {
+        const v = el.value.trim();
         if (v) STATE.config.criteriosInclusao.push(v);
-    }
+    });
     
-    // Exclusion
+    // Exclusion (dinâmico)
     STATE.config.criteriosExclusao = [];
-    for (let i = 1; i <= 3; i++) {
-        const v = $(`exc-${i}`)?.value?.trim();
+    document.querySelectorAll('#exclusion-list input.criteria-exclusion').forEach(el => {
+        const v = el.value.trim();
         if (v) STATE.config.criteriosExclusao.push(v);
-    }
+    })
     
     // PICO keywords
     const picoIds = ['input-pop', 'input-int', 'input-out', 'input-comp', 'input-exc'];
@@ -471,17 +737,57 @@ function setupAIForm() {
     $('ai-provider')?.addEventListener('change', function() {
         const provider = this.value;
         const isOllama = provider === 'ollama';
-        $('api-key-group')?.classList.toggle('hidden', isOllama);
-        $('endpoint-group')?.classList.toggle('hidden', !isOllama);
-        
-        if (isOllama) {
+        const isOpenCode = provider === 'opencode';
+        const modelSelect = $('ai-model');
+
+        const DEFAULT_MODEL_OPTIONS = `
+            <option value="llama3">🦙 llama3</option>
+            <option value="qwen3.5:9b">🦙 qwen3.5:9b</option>
+            <option value="mistral">🦙 mistral</option>
+            <option value="gemma3">🦙 gemma3</option>
+            <option value="gpt-4">🤖 gpt-4</option>
+            <option value="gpt-3.5-turbo">🤖 gpt-3.5-turbo</option>
+            <option value="claude-sonnet-4">🧠 claude-sonnet-4</option>
+            <option value="__manual__">✏️ Digitar manualmente...</option>
+        `;
+        const LOCAL_MODEL_OPTIONS = `
+            <option value="llama3">🦙 llama3</option>
+            <option value="qwen3.5:9b">🦙 qwen3.5:9b</option>
+            <option value="mistral">🦙 mistral</option>
+            <option value="gemma3">🦙 gemma3</option>
+            <option value="__manual__">✏️ Digitar manualmente...</option>
+        `;
+
+        // OpenCode: usa CLI local, não precisa de endpoint nem API key
+        if (isOpenCode) {
+            $('api-key-group')?.classList.add('hidden');
+            $('endpoint-group')?.classList.add('hidden');
+
+            // ATUALIZAR select de modelos para OpenCode
+            const modelSelect = $('ai-model');
+            modelSelect.innerHTML = `
+                <option value="opencode/deepseek-v4-pro">⚡ Go (deepseek-v4-pro)</option>
+                <option value="opencode/deepseek-v4-flash-free" selected>⚡ Zen (deepseek-v4-flash-free)</option>
+                <option value="__manual__">✏️ Digitar manualmente...</option>
+            `;
+            STATE.config.model = 'opencode/deepseek-v4-flash-free';
+        }
+        // Ollama: hide API key, show endpoint for localhost
+        else if (isOllama) {
+            $('api-key-group')?.classList.add('hidden');
+            $('endpoint-group')?.classList.remove('hidden');
             $('ai-endpoint').value = STATE.config.endpoint || 'http://localhost:11434';
-            // Auto-detect models
+            modelSelect.innerHTML = LOCAL_MODEL_OPTIONS;
             detectModels();
-        } else {
-            $('ai-endpoint').value = provider === 'openai' ? 'https://api.openai.com/v1' 
+        }
+        // Other providers (openai, openrouter, anthropic): show API key, hide endpoint
+        else {
+            $('api-key-group')?.classList.remove('hidden');
+            $('endpoint-group')?.classList.add('hidden');
+            $('ai-endpoint').value = provider === 'openai' ? 'https://api.openai.com/v1'
                 : provider === 'openrouter' ? 'https://openrouter.ai/api/v1'
                 : '';
+            modelSelect.innerHTML = DEFAULT_MODEL_OPTIONS;
         }
     });
     
@@ -490,10 +796,13 @@ function setupAIForm() {
 }
 
 async function detectModels() {
+    const provider = $('ai-provider')?.value;
+    if (provider === 'opencode') return;
+
     const endpoint = $('ai-endpoint')?.value || 'http://localhost:11434';
     const modelSelect = $('ai-model');
     if (!modelSelect) return;
-    
+
     try {
         const resp = await fetch(`/api/models?endpoint=${encodeURIComponent(endpoint)}`);
         const data = await resp.json();
@@ -517,12 +826,14 @@ function generatePromptPreview() {
     const question = $('pico-question')?.value || 'Questão de pesquisa não definida';
     const inc = [];
     const exc = [];
-    for (let i = 1; i <= 3; i++) {
-        const iv = $(`inc-${i}`)?.value?.trim();
-        if (iv) inc.push(`${i}. ${iv}`);
-        const ev = $(`exc-${i}`)?.value?.trim();
-        if (ev) exc.push(`${i}. ${ev}`);
-    }
+    document.querySelectorAll('#inclusion-list input.criteria-inclusion').forEach(el => {
+        const v = el.value.trim();
+        if (v) inc.push(`${inc.length + 1}. ${v}`);
+    });
+    document.querySelectorAll('#exclusion-list input.criteria-exclusion').forEach(el => {
+        const v = el.value.trim();
+        if (v) exc.push(`${exc.length + 1}. ${v}`);
+    })
     
     preview.textContent = `Atue como um revisor científico...
 
@@ -872,7 +1183,10 @@ async function startScreening() {
                             const cont = data.contagem || {};
                             toast(`✅ Triagem finalizada: ${cont.INCLUIR || 0} incluídos, ${cont.EXCLUIR || 0} excluídos, ${cont.REVISAR || 0} revisar`);
                             
-                            $('step5-next')?.classList.remove('hidden');
+                            $('step4-next')?.classList.remove('hidden');
+                            
+                            // Atualiza ranking automaticamente após triagem
+                            refreshRankingAfterScreening();
                         }
                     } catch (e) {}
                 }
@@ -900,12 +1214,32 @@ async function startScreening() {
             const cont = data.contagem || {};
             toast(`✅ Triagem: ${cont.INCLUIR || 0} incluídos, ${cont.EXCLUIR || 0} excluídos`);
             
-            $('step5-next')?.classList.remove('hidden');
+            $('step4-next')?.classList.remove('hidden');
+            refreshRankingAfterScreening();
         } catch (err2) {
             toast(err2.message, 'error');
         }
     } finally {
         loading(btn, false);
+    }
+}
+
+/**
+ * Atualiza o ranking automaticamente após a triagem IA concluir.
+ * Usa os parâmetros de scoring salvos na sessão via /api/ranking/recalculate.
+ */
+async function refreshRankingAfterScreening() {
+    try {
+        const data = await apiCall('/api/ranking/recalculate');
+        if (data.records && data.records.length > 0) {
+            STATE.articles = data.records;
+            renderRanking(STATE.articles);
+            $('ranking-export-area')?.classList.remove('hidden');
+            $('step5-next')?.classList.remove('hidden');
+            console.log(`📊 Ranking atualizado automaticamente: ${data.total} artigos`);
+        }
+    } catch (err) {
+        console.warn('Ranking auto-refresh failed:', err);
     }
 }
 
@@ -1077,8 +1411,11 @@ document.addEventListener('DOMContentLoaded', function() {
     $('compare-rayyan-btn')?.addEventListener('click', compareRayyan);
     
     // Generate prompt preview when fields change
-    ['pico-question', 'inc-1', 'inc-2', 'inc-3', 'exc-1', 'exc-2', 'exc-3'].forEach(id => {
-        $(id)?.addEventListener('input', generatePromptPreview);
+    // Prompt preview atualiza com qualquer mudança nos critérios (delegado via evento global)
+    document.addEventListener('input', function(e) {
+        if (e.target.matches('#pico-question, .criteria-inclusion, .criteria-exclusion')) {
+            generatePromptPreview();
+        }
     });
     
     console.log('🔬 Smart Reviewer 2.0 inicializado');

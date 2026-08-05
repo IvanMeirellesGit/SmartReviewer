@@ -16,10 +16,17 @@ import json
 import re
 import time
 import asyncio
+import subprocess
+import os
+import sys
+import logging
+from pathlib import Path
 from typing import Optional
 
 import httpx
 from datetime import datetime
+
+logger = logging.getLogger(__name__)
 
 # ──────────────────────────────────────────────
 # CONFIGURAÇÃO
@@ -246,9 +253,10 @@ class OllamaClient:
 class OpenAIClient:
     """Cliente para OpenAI e APIs compatíveis (OpenRouter, etc)."""
 
-    def __init__(self, api_key: str, base_url: str = "https://api.openai.com/v1"):
+    def __init__(self, api_key: str, base_url: str = "https://api.openai.com/v1", auth_type: str = "bearer"):
         self.api_key = api_key
         self.base_url = base_url.rstrip('/')
+        self.auth_type = auth_type  # "bearer" ou "basic"
 
     async def list_models(self) -> list[str]:
         """Lista modelos disponíveis."""
@@ -256,7 +264,7 @@ class OpenAIClient:
             try:
                 resp = await client.get(
                     f"{self.base_url}/models",
-                    headers={"Authorization": f"Bearer {self.api_key}"}
+                    headers={"Authorization": f"Basic {self.api_key}" if self.auth_type == "basic" else f"Bearer {self.api_key}"}
                 )
                 if resp.status_code == 200:
                     data = resp.json()
@@ -293,7 +301,7 @@ class OpenAIClient:
                         f"{self.base_url}/chat/completions",
                         json=payload,
                         headers={
-                            "Authorization": f"Bearer {self.api_key}",
+                            "Authorization": f"Basic {self.api_key}" if self.auth_type == "basic" else f"Bearer {self.api_key}",
                             "Content-Type": "application/json"
                         }
                     )
@@ -356,6 +364,120 @@ class AnthropicClient:
                 return f"ERRO: {str(e)}"
 
 
+
+# ──────────────────────────────────────────────
+# CLIENTE OPENCODE VIA CLI (subprocess)
+# ──────────────────────────────────────────────
+
+class OpenCodeCLIClient:
+    """Cliente que usa o CLI do OpenCode diretamente, sem endpoint HTTP."""
+
+    def __init__(self, model: str = "opencode/deepseek-v4-flash-free"):
+        self.model = model
+        # Localiza o binário do OpenCode
+        self.cli_path = os.path.expanduser("~/.opencode/bin/opencode")
+        if not os.path.exists(self.cli_path):
+            self.cli_path = "opencode"  # fallback para PATH
+
+    async def generate(
+        self,
+        model: str,
+        prompt: str,
+        temperature: float = 0.1,
+        max_tokens: int = 512,
+        system_prompt: Optional[str] = None
+    ) -> str:
+        """Gera texto chamando o CLI do OpenCode via subprocess."""
+        model_name = model or self.model
+
+        # Integra system_prompt ao prompt (CLI não tem flag --system-prompt)
+        final_prompt = f"[SYSTEM]\n{system_prompt}\n\n[USER]\n{prompt}" if system_prompt else prompt
+
+        # Log de parâmetros não suportados pelo CLI do OpenCode
+        if temperature != 0.1:
+            logger.warning("OpenCode CLI não suporta temperature; valor ignorado")
+
+        cmd = [
+            self.cli_path, "run",
+            "--pure",           # sem plugins externos
+            "--model", model_name,
+        ]
+
+        try:
+            print(f"[OpenCode] Iniciando chamada CLI...", file=sys.stderr)
+            print(f"[OpenCode] Comando: {' '.join(cmd)}", file=sys.stderr)
+
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+
+            stdout_bytes, stderr_bytes = await asyncio.wait_for(
+                proc.communicate(input=final_prompt.encode('utf-8')),
+                timeout=180.0
+            )
+
+            stdout_text = stdout_bytes.decode('utf-8', errors='replace')
+            stderr_text = stderr_bytes.decode('utf-8', errors='replace')
+
+            # Logging de diagnóstico no stderr (sempre disponível, independente de logger configurado)
+            print(f"[OpenCode] returncode={proc.returncode}", file=sys.stderr)
+            print(f"[OpenCode] stdout ({len(stdout_bytes)} bytes): {stdout_text[:500]}...", file=sys.stderr)
+            print(f"[OpenCode] stderr ({len(stderr_bytes)} bytes): {stderr_text[:500]}...", file=sys.stderr)
+
+            # Prioriza stdout limpo; só retorna stderr como erro se stdout estiver vazio
+            cleaned_stdout = self._clean_cli_output(stdout_text)
+            if cleaned_stdout.strip():
+                return cleaned_stdout
+
+            cleaned_stderr = self._clean_cli_output(stderr_text)
+            if cleaned_stderr.strip():
+                return f"ERRO: {cleaned_stderr}"
+
+            return ""
+
+        except asyncio.TimeoutError:
+            return f"ERRO: Timeout após 180s"
+        except FileNotFoundError:
+            return f"ERRO: OpenCode CLI não encontrado em {self.cli_path}"
+        except Exception as e:
+            return f"ERRO: {type(e).__name__} - {str(e)}"
+
+    def _clean_cli_output(self, output: str) -> str:
+        """Limpa saída do CLI removendo logs de build, ANSI codes e linhas vazias externas."""
+        build_log_pattern = re.compile(
+            r'^\s*>\s*(?:build|Running|Module|Checking|Loading|Installing|Compiling|Starting|Finished|Error)\b'
+            r'|^\s*>\s*\d+\s*%'
+            r'|^\s*>\s*\d+%',
+            re.IGNORECASE,
+        )
+
+        # Remove códigos ANSI da string inteira (podem estar espalhados no meio do texto)
+        output = re.sub(r'\x1b\[[0-9;]*[a-zA-Z]', '', output)
+
+        lines = output.split('\n')
+        clean_lines = []
+        for line in lines:
+            # Pula linhas de build/status do OpenCode CLI (> palavra · ...)
+            if build_log_pattern.search(line):
+                continue
+            clean_lines.append(line)
+
+        # Remove linhas vazias do final apenas
+        while clean_lines and not clean_lines[-1].strip():
+            clean_lines.pop()
+        # Remove linhas vazias do início apenas
+        while clean_lines and not clean_lines[0].strip():
+            clean_lines.pop(0)
+
+        return '\n'.join(clean_lines)
+
+    async def list_models(self) -> list[str]:
+        """Lista modelos disponíveis no OpenCode."""
+        return ["opencode/deepseek-v4-pro", "opencode/deepseek-v4-flash-free"]
+
 # ──────────────────────────────────────────────
 # CLIENTE DE LLM UNIFICADO (FACTORY)
 # ──────────────────────────────────────────────
@@ -381,6 +503,9 @@ class LLMFactory:
         elif provider in ('openai', 'custom'):
             base = endpoint if provider == 'custom' else "https://api.openai.com/v1"
             return OpenAIClient(api_key=api_key, base_url=base)
+        elif provider == 'opencode':
+            # Usa o CLI do OpenCode diretamente (sem endpoint/API key)
+            return OpenCodeCLIClient()
         elif provider == 'openrouter':
             return OpenAIClient(
                 api_key=api_key,
